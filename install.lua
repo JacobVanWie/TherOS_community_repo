@@ -1,9 +1,31 @@
 local component = require("component")
 local filesystem = require("filesystem")
-local internet = component.internet
 local shell = require("shell")
 
 local repository = "https://raw.githubusercontent.com/JacobVanWie/TherOS_community_repo/main"
+
+local function get_internet_api()
+  local loaded, api = pcall(require, "internet")
+  if loaded and type(api) == "table" and type(api.request) == "function" then
+    return api
+  end
+
+  local direct = component.internet
+  if direct and type(direct.request) == "function" then
+    return direct
+  end
+
+  if type(component.list) == "function" and type(component.proxy) == "function" then
+    for address in component.list("internet") do
+      local ok, proxy = pcall(component.proxy, address)
+      if ok and proxy and type(proxy.request) == "function" then
+        return proxy
+      end
+    end
+  end
+end
+
+local internet = get_internet_api()
 
 local function ensure_directory(path)
   if filesystem.exists(path) then
@@ -76,7 +98,7 @@ end
 
 local function download(url, path)
   if not internet or type(internet.request) ~= "function" then
-    return nil, "An OpenComputers Internet card is required."
+    return nil, "Could not access the OpenOS Internet API; verify that an Internet Card is installed and enabled."
   end
 
   local called, response, request_error = pcall(
@@ -220,7 +242,7 @@ end
 
 local function main()
   if not internet or type(internet.request) ~= "function" then
-    error("An OpenComputers Internet card is required.")
+    error("Could not access the OpenOS Internet API; verify that an Internet Card is installed and enabled.")
   end
 
   print("Downloading the window-manager package manifest...")

@@ -84,6 +84,12 @@ if args[1] == "save-config" then
   end
   local adminUserPassword, adminUserPassword2
   local adminUserName
+  local function readAdminPassword()
+    local entered = term.read(nil, nil, nil, "*")
+    if entered then
+      return entered:gsub("[\r\n]+$", "")
+    end
+  end
   repeat
     term.write("Admin user name : ")
     local entered = term.read()
@@ -98,9 +104,9 @@ if args[1] == "save-config" then
   
   repeat
     term.write("Admin user password : ")
-    adminUserPassword = term.read({pwchar = "*"})
+    adminUserPassword = readAdminPassword()
     term.write("Again : ")
-    adminUserPassword2 = term.read({pwchar = "*"})
+    adminUserPassword2 = readAdminPassword()
     if not adminUserPassword or not adminUserPassword2 then
       error("No administrator password was entered.")
     end

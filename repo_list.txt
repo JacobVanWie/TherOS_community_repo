@@ -16,5 +16,5 @@ theros-core@1.1
 prodeja@0.0.1
   A c-like compiled language for OpenComputers, based on the Progaza language.
 
-windowmanager@2.1
+windowmanager@2.2
   A simple window manager. Run "windowmanager-setup" once after installation to create its configuration.

@@ -1,4 +1,4 @@
-VERSION:2.1
+VERSION:2.2
 NAME:windowmanager
 DESC:A window manager for OpenOS. Run "windowmanager-setup" once after installation to create its configuration.
 PROGRAM:src/bin/windowmanager.lua

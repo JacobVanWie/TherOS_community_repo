@@ -72,7 +72,7 @@ function writePasswd()
     error("Could not write password file: " .. tostring(write_error))
   end
   local closed, close_error = file:close()
-  if not closed then
+  if closed == false or close_error ~= nil then
     filesystem.remove(temporary)
     error("Could not close password file: " .. tostring(close_error))
   end

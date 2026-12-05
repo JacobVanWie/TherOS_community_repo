@@ -61,7 +61,7 @@ local function write_data(path, data)
     filesystem.remove(temporary)
     return nil, "Could not write " .. temporary .. ": " .. tostring(write_error)
   end
-  if not closed then
+  if closed == false or close_error ~= nil then
     filesystem.remove(temporary)
     return nil, "Could not close " .. temporary .. ": " .. tostring(close_error)
   end
@@ -156,8 +156,14 @@ local function download(url, path)
       end
 
       if type(response.finishConnect) == "function" then
-        local connected, connect_error = call_response_method("finishConnect")
-        if connected == false then
+        local connected, connect_error
+        repeat
+          connected, connect_error = call_response_method("finishConnect")
+          if connected == false then
+            os.sleep(0)
+          end
+        until connected ~= false
+        if not connected then
           error("Could not establish the HTTP connection: " .. tostring(connect_error))
         end
       end
@@ -168,11 +174,14 @@ local function download(url, path)
         end
       end
       next_chunk = function()
-        local chunk, read_error = call_response_method("read", 4096)
-        if chunk == "" then
-          return nil
+        while true do
+          local chunk, read_error = call_response_method("read", 4096)
+          if chunk == "" and not read_error then
+            os.sleep(0)
+          else
+            return chunk, read_error
+          end
         end
-        return chunk, read_error
       end
     end
 
@@ -216,7 +225,7 @@ local function download(url, path)
     filesystem.remove(temporary)
     return nil, "Download failed: " .. tostring(stream_error)
   end
-  if not closed then
+  if closed == false or close_error ~= nil then
     filesystem.remove(temporary)
     return nil, "Could not close " .. temporary .. ": " .. tostring(close_error)
   end

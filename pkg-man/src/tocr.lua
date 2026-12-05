@@ -1,9 +1,29 @@
 local shell = require("shell")
 local fs    = require("filesystem")
-local has_internet, int = pcall(require, "internet")
-if not has_internet then
-  int = nil
+local function get_internet_api()
+  local loaded, api = pcall(require, "internet")
+  if loaded and type(api) == "table" and type(api.request) == "function" then
+    return api
+  end
+
+  local loaded_component, component = pcall(require, "component")
+  if not loaded_component then
+    return nil
+  end
+  local direct = component.internet
+  if direct and type(direct.request) == "function" then
+    return direct
+  end
+  if type(component.list) == "function" and type(component.proxy) == "function" then
+    for address in component.list("internet") do
+      local ok, proxy = pcall(component.proxy, address)
+      if ok and proxy and type(proxy.request) == "function" then
+        return proxy
+      end
+    end
+  end
 end
+local int = get_internet_api()
 
 local args, ops = shell.parse(...)
 
@@ -55,7 +75,7 @@ end
 
 local function install_from_internet(url, file)
   if not int then
-    return nil, "Internet component not available."
+    return nil, "Could not access the OpenOS Internet API; verify that an Internet Card is installed and enabled."
   end
   if type(int.request) ~= "function" then
     return nil, "Internet component does not provide HTTP requests."
@@ -69,16 +89,20 @@ local function install_from_internet(url, file)
     end
   end
 
-  local ok, response, request_error = pcall(int.request, url, nil, {["user-agent"] = "TOCR/OpenComputers"})
+  local ok, response, request_error = pcall(int.request, url)
   if not ok then
     return nil, "HTTP request failed: " .. tostring(response)
   end
   if not response then
     return nil, "HTTP request failed: " .. tostring(request_error)
   end
-  if type(response) ~= "function" then
-    return nil, "HTTP request returned an invalid response stream."
+  local response_type = type(response)
+  if response_type ~= "function" and response_type ~= "table" and response_type ~= "userdata" then
+    return nil, "HTTP request returned an invalid response stream (" .. response_type .. ")."
   end
+  local response_metatable = getmetatable(response)
+  local callable_response = response_type == "function"
+    or (type(response_metatable) == "table" and type(response_metatable.__call) == "function")
 
   local temporary = file .. ".part"
   fs.remove(temporary)
@@ -89,7 +113,59 @@ local function install_from_internet(url, file)
 
   local bytes = 0
   local success, err = pcall(function()
-    local chunk, read_error = response()
+    local next_chunk
+    if callable_response then
+      next_chunk = function()
+        return response()
+      end
+    else
+      local function call_response_method(name, ...)
+        local method = response[name]
+        if type(method) ~= "function" then
+          error("Response handle does not provide " .. name .. "()")
+        end
+        local called, first, second, third = pcall(method, ...)
+        if called then
+          return first, second, third
+        end
+        local retried, retry_first, retry_second, retry_third = pcall(method, response, ...)
+        if retried then
+          return retry_first, retry_second, retry_third
+        end
+        error(tostring(first) .. "; " .. tostring(retry_first))
+      end
+
+      if type(response.finishConnect) == "function" then
+        local connected, connect_error
+        repeat
+          connected, connect_error = call_response_method("finishConnect")
+          if connected == false then
+            os.sleep(0)
+          end
+        until connected ~= false
+        if not connected then
+          error("Could not establish the HTTP connection: " .. tostring(connect_error))
+        end
+      end
+      if type(response.response) == "function" then
+        local status, message = call_response_method("response")
+        if type(status) == "number" and (status < 200 or status >= 300) then
+          error("HTTP request returned " .. tostring(status) .. " " .. tostring(message))
+        end
+      end
+      next_chunk = function()
+        while true do
+          local chunk, read_error = call_response_method("read", 4096)
+          if chunk == "" and not read_error then
+            os.sleep(0)
+          else
+            return chunk, read_error
+          end
+        end
+      end
+    end
+
+    local chunk, read_error = next_chunk()
     while chunk do
       if type(chunk) ~= "string" then
         error("HTTP response returned a non-string chunk")
@@ -99,19 +175,38 @@ local function install_from_internet(url, file)
         error("Could not write " .. temporary .. ": " .. tostring(write_error))
       end
       bytes = bytes + #chunk
-      chunk, read_error = response()
+      chunk, read_error = next_chunk()
     end
     if read_error then
       error(read_error)
     end
   end)
 
+  local close_method
+  if response_type == "table" or response_type == "userdata" then
+    close_method = response.close
+  end
+  local close_type = type(close_method)
+  local close_metatable = close_type == "table" and getmetatable(close_method) or nil
+  local callable_close = type(close_metatable) == "table" and type(close_metatable.__call) == "function"
+  if (not success or not callable_response)
+    and (close_type == "function" or callable_close) then
+    local close_ok, close_error = pcall(close_method)
+    if not close_ok then
+      close_ok, close_error = pcall(close_method, response)
+    end
+    if success and not close_ok then
+      success = false
+      err = close_error
+    end
+  end
+
   local closed, close_error = output:close()
   if not success then
     fs.remove(temporary)
     return nil, "Error during download: " .. tostring(err)
   end
-  if not closed then
+  if closed == false or close_error ~= nil then
     fs.remove(temporary)
     return nil, "Could not close " .. temporary .. ": " .. tostring(close_error)
   end

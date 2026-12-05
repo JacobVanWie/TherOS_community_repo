@@ -15,16 +15,30 @@ local args = { ... }
 local myID = args[1]
 
 local function saveTable(name, tbl)
-  local file = io.open(name, "w")
-  file:write(ser.serialize(tbl))
+  local file, reason = io.open(name, "w")
+  if not file then
+    error("Could not open " .. name .. " for writing: " .. tostring(reason))
+  end
+  local ok, write_error = file:write(ser.serialize(tbl))
+  if not ok then
+    file:close()
+    error("Could not write " .. name .. ": " .. tostring(write_error))
+  end
   file:close()
 end
 
 
 function loadTable(name)
-  local file = io.open(name, "r")
-  local tmpTable = ser.unserialize(file:read("*all"))
+  local file, reason = io.open(name, "r")
+  if not file then
+    error("Could not open " .. name .. ": " .. tostring(reason))
+  end
+  local data = file:read("*a")
   file:close()
+  local tmpTable, unserialize_error = ser.unserialize(data)
+  if type(tmpTable) ~= "table" then
+    error("Could not parse " .. name .. ": " .. tostring(unserialize_error))
+  end
   return tmpTable
 end
 

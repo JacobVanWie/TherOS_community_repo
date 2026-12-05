@@ -32,7 +32,10 @@ local function MultiThread( _timeout )
     local ok, param
     for co in pairs(timeouts) do
       ok, param = coroutine.resume( co, table.unpack(event) )
-      if not ok then timeouts={} error( param )
+      if not ok then
+        timeouts = {}
+        computer.pullSignal = computer.SingleThread
+        error(param)
       else timeouts[co] = param or math.huge end
     end
     return table.unpack(event)
@@ -41,7 +44,7 @@ local function MultiThread( _timeout )
   end
 end
 
-function threadInit()
+local function threadInit()
   mainThread=coroutine.running()
   timeouts={}
 end
@@ -51,11 +54,17 @@ end
 local wm = {}
 
 function wm.threadCreate(f,...)
+  if not timeouts then
+    threadInit()
+  end
   computer.pullSignal=MultiThread
   local co=coroutine.create(f)
   timeouts[co]=math.huge
   local ok, param = coroutine.resume( co, ... )
-  if not ok then timeouts={} error( param )
+  if not ok then
+    timeouts = {}
+    computer.pullSignal = computer.SingleThread
+    error(param)
   else timeouts[co] = param or math.huge end
   return co
 end
@@ -882,7 +891,7 @@ local function systemMenuCallback(entry)
     systemMenuList[entry].isActive = true
     if userLevel >= systemMenuList[entry].level then
       if systemMenuList[entry].Type == 0 then
-	wm.startProgram(systemMenuList[entry].path, entry)(systemMenuList[entry].param)
+	wm.startProgram(systemMenuList[entry].path, entry, systemMenuList[entry].param)
       elseif systemMenuList[entry].Type == 1 then
 	systemMenuList[entry].path(systemMenuList[entry].param)
       end
@@ -964,7 +973,7 @@ local function startMenuCallback(entry)
     startMenuList[entry].isActive = true
     if userLevel >= startMenuList[entry].level then
       if startMenuList[entry].Type == 0 then
-	wm.startProgram(startMenuList[entry].path, entry)(startMenuList[entry].param)
+	wm.startProgram(startMenuList[entry].path, entry, startMenuList[entry].param)
       elseif startMenuList[entry].Type == 1 then
 	startMenuList[entry].path(startMenuList[entry].param)
       end
@@ -1100,11 +1109,6 @@ function wm.getDriverList()
   return DriverList
 end
 
-local function autoUpdateTimerCallback()
-  MultiThread()
-end
-
-
 -- General functions
 function wm.getActiveWindow()
   return WindowList[#WindowList]
@@ -1118,11 +1122,12 @@ function windowMenuListCallback(entry)
   wm.raiseWindow(WindowList[entry])
 end
 
-local timerEventTimer
-
-function wm.startProgram(path, id)
-  local program = loadfile(path)(id)
-  local th = wm.threadCreate(program)
+function wm.startProgram(path, id, ...)
+  local program, reason = loadfile(path)
+  if not program then
+    error("Could not load program " .. tostring(path) .. ": " .. tostring(reason))
+  end
+  return wm.threadCreate(program, id, ...)
 end
 
 -- must be called once before using the gui
@@ -1152,7 +1157,6 @@ function wm.startGui()
   event.listen("touch", TouchEventListener)
   event.listen("drag", DragEventListener)
   event.listen("drop", DropEventListener)
-  autoUpdateTimer = event.timer(0.1, autoUpdateTimerCallback, math.huge)
   threadInit()
 
 end
@@ -1165,7 +1169,6 @@ function wm.exitGui()
   event.ignore("touch", TouchEventListener)
   event.ignore("drag", DragEventListener)
   event.ignore("drop", DropEventListener)
-  event.cancel(autoUpdateTimer)
   gpu.set(26, 1, "ok")
   local d = 12
   gpu.set(1,2, "Cleaning up")

@@ -114,6 +114,9 @@ local function download(url, path)
   if response_type ~= "function" and response_type ~= "table" and response_type ~= "userdata" then
     return nil, "Request failed: " .. tostring(request_error or ("invalid response stream (" .. response_type .. ")"))
   end
+  local response_metatable = getmetatable(response)
+  local callable_response = response_type == "function"
+    or (type(response_metatable) == "table" and type(response_metatable.__call) == "function")
 
   local directory = path:match("^(.*)/[^/]+$")
   local ok, reason = ensure_directory(directory)
@@ -131,8 +134,10 @@ local function download(url, path)
   local bytes = 0
   local success, stream_error = pcall(function()
     local next_chunk
-    if response_type == "function" then
-      next_chunk = response
+    if callable_response then
+      next_chunk = function()
+        return response()
+      end
     else
       local function call_response_method(name, ...)
         local method = response[name]
@@ -188,10 +193,18 @@ local function download(url, path)
     end
   end)
 
-  if response_type ~= "function" and type(response.close) == "function" then
-    local close_ok, close_error = pcall(response.close)
+  local close_method
+  if response_type == "table" or response_type == "userdata" then
+    close_method = response.close
+  end
+  local close_type = type(close_method)
+  local close_metatable = close_type == "table" and getmetatable(close_method) or nil
+  local callable_close = type(close_metatable) == "table" and type(close_metatable.__call) == "function"
+  if (not success or not callable_response)
+    and (close_type == "function" or callable_close) then
+    local close_ok, close_error = pcall(close_method)
     if not close_ok then
-      close_ok, close_error = pcall(response.close, response)
+      close_ok, close_error = pcall(close_method, response)
     end
     if success and not close_ok then
       success = false

@@ -209,7 +209,11 @@ function drawTerminal(win, self)
 
   if self.firstCall == true then
     if not term.isAvailable() then event.pull("term_available") end
-    loadfile(shell.resolve("source","lua"))("/etc/profile")
+    local profile_loader, load_error = loadfile(shell.resolve("source","lua"))
+    if not profile_loader then
+      error("Could not load the source program: " .. tostring(load_error))
+    end
+    profile_loader("/etc/profile")
       if not term.isAvailable() then -- don't clear unless we lost the term
 	while not term.isAvailable() do
 	  event.pull("term_available")

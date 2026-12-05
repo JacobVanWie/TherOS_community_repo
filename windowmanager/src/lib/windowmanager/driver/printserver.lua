@@ -34,13 +34,16 @@ function saveTable(tbl,filename )
 	-- write table to tmpfile
 	elseif filename == true or filename == 1 then
 		charS,charE,file = "","",io.tmpfile()
+		if not file then
+		  return nil, "Could not create temporary file."
+		end
 	-- write table to file
 	-- use io.open here rather than io.output, since in windows when clicking on a file opened with io.output will create an error
 	else
 		file,err = io.open( filename, "w" )
-		if err then 
-		  print ("Gui-lib: Error saving table " .. filename .." -> " .. err)
-		  return _,err 
+		if not file then
+		  print ("Gui-lib: Error saving table " .. filename .." -> " .. tostring(err))
+		  return nil,err
 		end
 	end
 	-- initiate variables for save procedure
@@ -64,7 +67,7 @@ function saveTable(tbl,filename )
 					end
 					file:write( charS.."{"..lookup[v].."},"..charE )
 				elseif type( v ) == "function" then
-					file:write( charS.."loadstring("..exportstring(string.dump( v )).."),"..charE )
+					file:write( charS.."load("..exportstring(string.dump( v )).."),"..charE )
 				else
 					local value =  ( type( v ) == "string" and exportstring( v ) ) or tostring( v )
 					file:write(  charS..value..","..charE )
@@ -93,7 +96,7 @@ function saveTable(tbl,filename )
 					end
 					file:write( "{"..lookup[v].."},"..charE )
 				elseif type( v ) == "function" then
-					file:write( "loadstring("..exportstring(string.dump( v )).."),"..charE )
+					file:write( "load("..exportstring(string.dump( v )).."),"..charE )
 				else
 					local value =  ( type( v ) == "string" and exportstring( v ) ) or tostring( v )
 					file:write( value..","..charE )
@@ -127,7 +130,7 @@ function loadTable( sfile )
 
 	-- catch marker for stringtable
 	if string.sub( sfile,-3,-1 ) == "--|" then
-		tables,err = loadstring( sfile )
+		tables,err = load( sfile )
 	else
 		tables,err = loadfile( sfile )
 	end
@@ -135,7 +138,15 @@ function loadTable( sfile )
 	  print("Gui-lib: Error loading table " ..sfile .. " -> " ..err)
 	  return _,err
 	end
+	if not tables then
+	  print("Gui-lib: Error loading table " .. tostring(sfile))
+	  return nil, "Could not load table."
+	end
 	tables = tables()
+	if type(tables) ~= "table" then
+	  print("Gui-lib: Invalid table data in " .. tostring(sfile))
+	  return nil, "Invalid table data."
+	end
 	for idx = 1,#tables do
 		local tolinkv,tolinki = {},{}
 		for i,v in pairs( tables[idx] ) do

@@ -1,19 +1,11 @@
 local shell = require("shell")
 local fs    = require("filesystem")
-local int   = require("internet")
-
-local args, ops = shell.parse(...)
-local function tblstring(table)
-    local result = ""
-    for i, item in ipairs(table) do
-        for j, thing in ipairs(item) do
-            result = result .. tostring(thing) .. "\t"
-        end
-        result = result .. "\n"
-    end
-    return result
+local has_internet, int = pcall(require, "internet")
+if not has_internet then
+  int = nil
 end
 
+local args, ops = shell.parse(...)
 
 local help = [[
 TherOS Community Repository (TOCR) Package Manager
@@ -32,47 +24,236 @@ Internet card required to install/update/list repository.
 
 local function install_from_internet(url, file)
   if not int then
-    print("Internet component not available.")
-    return
+    return nil, "Internet component not available."
+  end
+  if type(int.request) ~= "function" then
+    return nil, "Internet component does not provide HTTP requests."
   end
 
-  -- make sure we can open the file first
-  local f, reason = io.open(file, "a")
-  if not f then
-    print("Error opening file for writing: " .. reason)
-    return
+  local directory = file:match("^(.*)/[^/]+$")
+  if directory and directory ~= "" and not fs.exists(directory) then
+    local created, create_error = fs.makeDirectory(directory)
+    if not created then
+      return nil, "Could not create " .. directory .. ": " .. tostring(create_error)
+    end
   end
-  f:close()
-  f = nil
 
-  -- start the download
-  local ok, response = pcall(int.request, url, nil, {["user-agent"] = "TOCR/OpenComputers"})
+  local ok, response, request_error = pcall(int.request, url, nil, {["user-agent"] = "TOCR/OpenComputers"})
   if not ok then
-    print("HTTP request failed: " .. tostring(response))
-    return
+    return nil, "HTTP request failed: " .. tostring(response)
+  end
+  if not response then
+    return nil, "HTTP request failed: " .. tostring(request_error)
+  end
+  if type(response) ~= "function" then
+    return nil, "HTTP request returned an invalid response stream."
   end
 
+  local temporary = file .. ".part"
+  fs.remove(temporary)
+  local output, open_error = io.open(temporary, "wb")
+  if not output then
+    return nil, "Could not open " .. temporary .. ": " .. tostring(open_error)
+  end
+
+  local bytes = 0
   local success, err = pcall(function()
-    for chunk in response do
-      if not f then
-        local f2, r2 = io.open(file, "wb")
-        assert(f2, "Failed opening file for writing: " .. tostring(r2))
-        f = f2
+    local chunk, read_error = response()
+    while chunk do
+      if type(chunk) ~= "string" then
+        error("HTTP response returned a non-string chunk")
       end
-      f:write(chunk)
+      local wrote, write_error = output:write(chunk)
+      if not wrote then
+        error("Could not write " .. temporary .. ": " .. tostring(write_error))
+      end
+      bytes = bytes + #chunk
+      chunk, read_error = response()
+    end
+    if read_error then
+      error(read_error)
     end
   end)
 
+  local closed, close_error = output:close()
   if not success then
-    print("Error during download: " .. tostring(err))
-    if f then f:close() end
-    fs.remove(file)
-    return
+    fs.remove(temporary)
+    return nil, "Error during download: " .. tostring(err)
+  end
+  if not closed then
+    fs.remove(temporary)
+    return nil, "Could not close " .. temporary .. ": " .. tostring(close_error)
+  end
+  if bytes == 0 then
+    fs.remove(temporary)
+    return nil, "The server returned an empty response."
   end
 
-  if f then
-    f:close()
+  local backup = file .. ".bak"
+  fs.remove(backup)
+  if fs.exists(file) then
+    local moved, move_error = fs.rename(file, backup)
+    if not moved then
+      fs.remove(temporary)
+      return nil, "Could not preserve existing " .. file .. ": " .. tostring(move_error)
+    end
   end
+
+  local moved, move_error = fs.rename(temporary, file)
+  if not moved then
+    local restored, restore_error = true, nil
+    if fs.exists(backup) then
+      restored, restore_error = fs.rename(backup, file)
+    end
+    fs.remove(temporary)
+    if not restored then
+      return nil, "Could not install " .. file .. ": " .. tostring(move_error)
+        .. "; could not restore the previous file: " .. tostring(restore_error)
+    end
+    return nil, "Could not install " .. file .. ": " .. tostring(move_error)
+  end
+  fs.remove(backup)
+  return true
+end
+
+local function read_file(path)
+  local file, reason = io.open(path, "rb")
+  if not file then
+    return nil, reason
+  end
+  local data = file:read("*a")
+  file:close()
+  return data
+end
+
+local function parse_manifest(data)
+  local fields = {}
+  for line in data:gmatch("[^\r\n]+") do
+    local key, value = line:match("^([%w%-]+):%s*(.-)%s*$")
+    if key then
+      fields[key] = fields[key] or {}
+      table.insert(fields[key], value)
+    end
+  end
+  return fields
+end
+
+local function relative_source_path(path)
+  if type(path) ~= "string" or path:sub(1, 1) == "/" then
+    return nil
+  end
+  for part in path:gmatch("[^/]+") do
+    if part == "." or part == ".." then
+      return nil
+    end
+  end
+  return path
+end
+
+local function install_package(package, installed, installing)
+  if type(package) ~= "string" or not package:match("^[%w_.%-]+$") or package == "." or package == ".." then
+    return nil, "Invalid package name: " .. tostring(package)
+  end
+  if installed[package] then
+    return true
+  end
+  if installing[package] then
+    return nil, "Dependency cycle includes " .. package
+  end
+  installing[package] = true
+
+  local manifest_path = "/usr/pkg/" .. package .. "_pkg.tc"
+  local downloaded, download_error = install_from_internet(
+    "https://raw.githubusercontent.com/JacobVanWie/TherOS_community_repo/main/" .. package .. "/package.tc",
+    manifest_path
+  )
+  if not downloaded then
+    installing[package] = nil
+    return nil, "Could not fetch package.tc for " .. package .. ": " .. tostring(download_error)
+  end
+  local data, read_error = read_file(manifest_path)
+  if not data then
+    installing[package] = nil
+    return nil, "Could not read " .. manifest_path .. ": " .. tostring(read_error)
+  end
+  local fields = parse_manifest(data)
+  if not fields.NAME or not fields.VERSION then
+    installing[package] = nil
+    return nil, "Downloaded package manifest is invalid."
+  end
+
+  for _, dependency in ipairs(fields.DEPEND or {}) do
+    local source = relative_source_path(dependency)
+    local relative = source and source:match("^src/lib/(.+)$")
+    if not relative then
+      installing[package] = nil
+      return nil, "Invalid library dependency path: " .. dependency
+    end
+    local target = "/usr/lib/" .. relative
+    downloaded, download_error = install_from_internet(
+      "https://raw.githubusercontent.com/JacobVanWie/TherOS_community_repo/main/" .. package .. "/" .. source,
+      target
+    )
+    if not downloaded then
+      installing[package] = nil
+      return nil, "Could not install dependency " .. dependency .. ": " .. tostring(download_error)
+    end
+  end
+
+  for _, source in ipairs(fields["DEPEND-source"] or {}) do
+    local filename = source:gsub("[?#].*$", ""):match("([^/]+)$")
+    if not filename or filename == "" then
+      installing[package] = nil
+      return nil, "Could not identify dependency filename from " .. source
+    end
+    downloaded, download_error = install_from_internet(source, "/usr/lib/" .. filename)
+    if not downloaded then
+      installing[package] = nil
+      return nil, "Could not install dependency " .. source .. ": " .. tostring(download_error)
+    end
+  end
+
+  for _, dependency in ipairs(fields["DEPEND-package"] or {}) do
+    local dependency_installed, dependency_error = install_package(dependency, installed, installing)
+    if not dependency_installed then
+      installing[package] = nil
+      return nil, dependency_error
+    end
+  end
+
+  for _, program in ipairs(fields.PROGRAM or {}) do
+    local source = relative_source_path(program)
+    local filename = source and source:match("([^/]+)$")
+    if not filename then
+      installing[package] = nil
+      return nil, "Invalid program path: " .. program
+    end
+    downloaded, download_error = install_from_internet(
+      "https://raw.githubusercontent.com/JacobVanWie/TherOS_community_repo/main/" .. package .. "/" .. source,
+      "/usr/bin/" .. filename
+    )
+    if not downloaded then
+      installing[package] = nil
+      return nil, "Could not install program " .. program .. ": " .. tostring(download_error)
+    end
+  end
+
+  for _, source in ipairs(fields["PROGRAM-source"] or {}) do
+    local filename = source:gsub("[?#].*$", ""):match("([^/]+)$")
+    if not filename or filename == "" then
+      installing[package] = nil
+      return nil, "Could not identify program filename from " .. source
+    end
+    downloaded, download_error = install_from_internet(source, "/usr/bin/" .. filename)
+    if not downloaded then
+      installing[package] = nil
+      return nil, "Could not install program " .. source .. ": " .. tostring(download_error)
+    end
+  end
+
+  installing[package] = nil
+  installed[package] = true
+  return true
 end
 
 
@@ -81,227 +262,179 @@ if ops.h or ops.help or not next(ops) then
     print(help)
 end
 if ops.i or ops.install then
-	fs.makeDirectory("/usr/bin")
-	fs.makeDirectory("/usr/lib")
-	fs.makeDirectory("/usr/pkg")
-	print("You are installing the following packages: ")
-	for _, package in ipairs(args) do
-		print(package)
-	end
-	io.write("Do you want to continue? [Y/n]")
-	if io.read():lower() == "n" then print("Operation cancelled.") return end
-	for _, package in ipairs(args) do
-		print("Downloading " .. package .. "...")
-		io.write("Fetching package.tc for "..package.."...")
-		install_from_internet("https://raw.githubusercontent.com/Tavyza/TherOS_community_repo/main/"..package.."/package.tc", "/usr/pkg/" .. package .. "_pkg.tc")
-		if fs.exists("/usr/pkg/" .. package .. "_pkg.tc") then
-			print("[DONE]")
-		else
-			print("\npackage.tc could not be fetched. Please make sure the package exists in the repository.")
-			return
-		end
-		local file = io.open("/usr/pkg/" .. package .. "_pkg.tc", "r")
-		data = file:read("*a")
-		file:close()
-		-- we still have the package.tc in the data variable, so let's use that
-		local version = data:match("VERSION:(.+)$")
-		local name = data:match("NAME:(.+)$")
-		local desc = data:match("DESC:(.+)$")
-		-- now we read the dependencies and install them
-		io.write("Downloading dependencies...")
-		local dependencies = {}
-		local depend_sources = {}
-		local depend_packages = {}
-		for line in string.gmatch(data, "[^\r\n]+") do
-			if line:match("DEPEND:") then
-				table.insert(dependencies, line:match("DEPEND:(.+)$"))
-			elseif line:match("DEPEND-source:") then
-				table.insert(depend_sources, line:match("DEPEND-source:(.+)$"))
-			elseif line:match("DEPEND-package:") then
-				table.insert(depend_packages, line:match("DEPEND-package:(.+)$"))
-			end
-		end
-		if dependencies ~= nil and #dependencies > 0 then
-			for _, dependency in ipairs(dependencies) do
-			  local rel_path = dependency:match("^src/.+/(.+)$") or dependency:sub(8) -- fallback
-			  local dir = rel_path:match("(.+)/[^/]+$")
-			  if dir then
-			    local full_path = "/usr/lib/" .. dir
-			    local current = ""
-			    for part in full_path:gmatch("[^/]+") do
-			      current = current .. "/" .. part
-			      if not fs.exists(current) then
-			        fs.makeDirectory(current)
-			      end
-			    end
-			  end
+  for _, directory in ipairs({"/usr/bin", "/usr/lib", "/usr/pkg"}) do
+    local created, reason = fs.makeDirectory(directory)
+    if not created and not fs.exists(directory) then
+      print("Could not create " .. directory .. ": " .. tostring(reason))
+      return
+    end
+  end
+  if #args == 0 then
+    print("Specify at least one package to install.")
+    return
+  end
+  print("You are installing the following packages:")
+  for _, package in ipairs(args) do
+    print(package)
+  end
+  io.write("Do you want to continue? [Y/n] ")
+  if (io.read() or ""):lower() == "n" then
+    print("Operation cancelled.")
+    return
+  end
 
-			  install_from_internet(
-			    "https://raw.githubusercontent.com/Tavyza/TherOS_community_repo/main/" .. package .. "/" .. dependency,
-			    "/usr/lib/" .. rel_path
-			  )
-			end
-		end
-		if depend_sources ~= nil and #depend_sources > 0 then
-			for _, source in ipairs(depend_sources) do
-				local filename = source:match("[^/]+$")
-				if filename then
-					install_from_internet(source, "/usr/lib/" .. filename)
-				end
-			end
-		end
-		-- collapse package table
-		local deppacks = ""
-		for _, line in ipairs(depend_packages) do
-			deppacks = deppacks .. " " .. line
-		end
-		if deppacks ~= "" then
-			shell.execute("tocr -i" .. deppacks) -- install dependency packages
-		end
-	end
-	for _, package in ipairs(args) do
-		io.write("Installing " .. package .. "...")
-		if data:match("PROGRAM:(.+)$") then
-			install_from_internet("https://raw.githubusercontent.com/Tavyza/TherOS_community_repo/main/"..package.."/"..data:match("PROGRAM:(.+)$"), "/usr/bin/" .. data:match("PROGRAM:(.+)$"):sub(4))
-		end
-		for line in data:gmatch("[^\r\n]+") do
-		  local src = line:match("PROGRAM%-source:(.+)")
-		  if src then
-		    local filename = src:match("[^/]+$")
-		    if filename then
-		      install_from_internet(src, "/usr/bin/" .. filename)
-		    else
-		      print("Failed to identify filename from source: " .. src)
-		    end
-		  end
-		end
-
-		print("[DONE]")
-	end
+  local installed, installing = {}, {}
+  for _, package in ipairs(args) do
+    io.write("Installing " .. tostring(package) .. "... ")
+    local ok, reason = install_package(package, installed, installing)
+    if not ok then
+      print("[FAILED]\n" .. tostring(reason))
+      return
+    end
+    print("[DONE]")
+  end
 end
+local function remove_package(package)
+  if type(package) ~= "string" or not package:match("^[%w_.%-]+$") or package == "." or package == ".." then
+    return nil, "Invalid package name: " .. tostring(package)
+  end
+  local manifest_path = "/usr/pkg/" .. package .. "_pkg.tc"
+  local data, reason = read_file(manifest_path)
+  if not data then
+    return nil, "Cannot open " .. manifest_path .. ": " .. tostring(reason)
+  end
+  local fields = parse_manifest(data)
+  local programs = {}
+  for _, program in ipairs(fields.PROGRAM or {}) do
+    table.insert(programs, program)
+  end
+  for _, source in ipairs(fields["PROGRAM-source"] or {}) do
+    table.insert(programs, source)
+  end
+  for _, program in ipairs(programs) do
+    local filename = program:gsub("[?#].*$", ""):match("([^/]+)$")
+    if filename then
+      local path = "/usr/bin/" .. filename
+      fs.remove(path)
+      if fs.exists(path) then
+        return nil, "Could not remove " .. path
+      end
+    end
+  end
+  fs.remove(manifest_path)
+  if fs.exists(manifest_path) then
+    return nil, "Could not remove " .. manifest_path
+  end
+  return true
+end
+
 if ops.r or ops.remove then
-	-- list what we’re about to remove
-	io.write("The following packages will be removed: ")
-	for _, pkg in ipairs(args) do
-	  io.write(pkg, " ")
-	end
-	io.write("\nDo you want to continue? [y/N] ")
-	if io.read():lower() ~= "y" then
-	  print("Operation cancelled.")
-	  return
-	end
-  
-	for _, pkg in ipairs(args) do
-	  local pkgfile = "/usr/pkg/" .. pkg .. "_pkg.tc"
-	  local f, err = io.open(pkgfile, "r")
-	  if not f then
-		print("Cannot open " .. pkgfile .. ": " .. tostring(err))
-		goto continue_pkg
-	  end
-  
-	  local data = f:read("*a")
-	  f:close()
-  
-	  -- Extract PROGRAM and PROGRAM-source (if any)
-	  local prog_path      = data:match("PROGRAM:(.+)$")
-	  local prog_src_path  = data:match("PROGRAM%-source:(.+)$")
-  
-	  -- Helper to strip directories
-	  local function basename(path)
-		return path:match("([^/]+)$")
-	  end
-  
-	  -- Remove the main binary
-	  if prog_path then
-		local bin = basename(prog_path)
-		io.write("Removing binary: " .. bin .. " ... ")
-		fs.remove("/usr/bin/" .. bin)
-		if not fs.exists("/usr/bin/" .. bin) then
-		  print("[DONE]")
-		else
-		  print("[FAILED]")
-		end
-	  end
-  
-	  -- Remove any source file
-	  if prog_src_path then
-		local src = basename(prog_src_path)
-		io.write("Removing source: " .. src .. " ... ")
-		fs.remove("/usr/bin/" .. src)
-		if not fs.exists("/usr/bin/" .. src) then
-		  print("[DONE]")
-		else
-		  print("[FAILED]")
-		end
-	  end
-  
-	  -- Finally remove the package descriptor
-	  io.write("Cleaning up package file ... ")
-	  fs.remove(pkgfile)
-	  if not fs.exists(pkgfile) then
-		print("[DONE]")
-	  else
-		print("[FAILED]")
-	  end
-  
-	  ::continue_pkg::
-	end
-  end  
+  io.write("The following packages will be removed: ")
+  for _, package in ipairs(args) do
+    io.write(tostring(package), " ")
+  end
+  io.write("\nDo you want to continue? [y/N] ")
+  if (io.read() or ""):lower() ~= "y" then
+    print("Operation cancelled.")
+    return
+  end
+  for _, package in ipairs(args) do
+    io.write("Removing " .. tostring(package) .. "... ")
+    local removed, reason = remove_package(package)
+    if removed then
+      print("[DONE]")
+    else
+      print("[FAILED]\n" .. tostring(reason))
+    end
+  end
+end
 if ops.l or ops.list then
-	install_from_internet("https://raw.githubusercontent.com/Tavyza/TherOS_community_repo/refs/heads/main/repo_list.txt", "/tmp/repo_list.txt")
-	local file = io.open("/tmp/repo_list.txt")
-	print(file:read("*a"))
-	file:close()
-	fs.remove("/tmp/repo_list.txt")
+	local downloaded, reason = install_from_internet(
+	  "https://raw.githubusercontent.com/JacobVanWie/TherOS_community_repo/main/repo_list.txt",
+	  "/tmp/repo_list.txt"
+	)
+	if not downloaded then
+	  print("Could not fetch repository list: " .. tostring(reason))
+	else
+	  local data, read_error = read_file("/tmp/repo_list.txt")
+	  fs.remove("/tmp/repo_list.txt")
+	  if not data then
+	    print("Could not read repository list: " .. tostring(read_error))
+	  else
+	    print(data)
+	  end
+	end
 end
 if ops.b or ops.build then
 	print("Preparing to build TherOS...")
 	print("Looking for theros-core and theros-apps packages. (1/6)")
+	local missing_packages = {}
 	if not fs.exists("/usr/pkg/theros-core_pkg.tc") then
 		print("Not found theros-core_pkg.tc")
-		shell.execute("tocr -i theros-core")
+		table.insert(missing_packages, "theros-core")
 	end
 	if not fs.exists("/usr/pkg/theros-apps_pkg.tc") then
 		print("Not found theros-apps_pkg.tc")
-		shell.execute("tocr -i theros-apps")
+		table.insert(missing_packages, "theros-apps")
+	end
+	if #missing_packages > 0 then
+	  io.write("Install the missing packages? [Y/n] ")
+	  if (io.read() or ""):lower() == "n" then
+	    print("Build cancelled.")
+	    return
+	  end
+	  for _, package in ipairs(missing_packages) do
+	    local ok, reason = install_package(package, {}, {})
+	    if not ok then
+	      print("Could not install " .. package .. ": " .. tostring(reason))
+	      return
+	    end
+	  end
 	end
 
 	print("Creating directories... (2/6)")
-	print("> /sys/apps...")
-	fs.makeDirectory("/sys/apps/")
-	print("> /sys/.config...")
-	fs.makeDirectory("/sys/.config/")
-	print("> /sys/env...")
-	fs.makeDirectory("/sys/env/")
-	print("> /sys/util...")
-	fs.makeDirectory("/sys/util/")
-	io.write("Tier 1/2 compatibility? [y/n]")
-	local compat = io.read()
-	print("Copying config files... (3/6)")
-	if compat:lower() == "y" then
-		fs.copy("/usr/lib/gn-t1compat.tc", "/sys/.config/general.tc")
-	else
-		fs.copy("/usr/lib/general.tc", "/sys/.config/general.tc")
+	for _, directory in ipairs({"/sys/apps", "/sys/.config", "/sys/env", "/sys/util", "/lib", "/boot"}) do
+	  local created, reason = fs.makeDirectory(directory)
+	  if not created and not fs.exists(directory) then
+	    print("Could not create " .. directory .. ": " .. tostring(reason))
+	    return
+	  end
 	end
-	fs.copy("/usr/lib/version.tc", "/sys/.config/version.tc")
+	local function copy_required(source, target)
+	  local copied, reason = fs.copy(source, target)
+	  if not copied then
+	    print("Could not copy " .. source .. " to " .. target .. ": " .. tostring(reason))
+	    return false
+	  end
+	  return true
+	end
+	io.write("Tier 1/2 compatibility? [y/n]")
+	local compat = (io.read() or ""):lower()
+	print("Copying config files... (3/6)")
+	local config_source = "/usr/lib/general.tc"
+	if compat:lower() == "y" then
+	  config_source = "/usr/lib/gn-t1compat.tc"
+	end
+	if not copy_required(config_source, "/sys/.config/general.tc")
+	  or not copy_required("/usr/lib/version.tc", "/sys/.config/version.tc") then return end
 	print("Copying libraries... (4/6)")
-	local libraries = {"conlib.lua", "centertext.lua", "theros.lua", "fsutil.lua"}
+	local libraries = {"conlib.lua", "centertext.lua", "theros.lua", "fsutils.lua"}
 	for _, library in ipairs(libraries) do
 		print("> " .. library)
-		fs.copy("/usr/lib/" .. library, "/lib/" .. library)
+		if not copy_required("/usr/lib/" .. library, "/lib/" .. library) then return end
 	end
 	print("Copying apps... (5/6)")
 	local apps = {"installer.lua", "program_installer.lua", "file_manager.lua", "manual.lua"}
 	for _, app in ipairs(apps) do
 		print("> " .. app)
-		fs.copy("/usr/bin/" .. app, "/sys/apps/" .. app)
+		if not copy_required("/usr/bin/" .. app, "/sys/apps/" .. app) then return end
 	end
 	print("Copying env, therterm, boot... (6/6)")
-	fs.copy("/usr/bin/main.lua", "/sys/env/main.lua")
-	fs.copy("/usr/bin/therterm.lua", "/sys/util/therterm.lua")
-	fs.copy("/usr/bin/94_therboot.lua", "/boot/94_therboot.lua")
+	if not copy_required("/usr/bin/main.lua", "/sys/env/main.lua")
+	  or not copy_required("/usr/bin/therterm.lua", "/sys/util/therterm.lua")
+	  or not copy_required("/usr/bin/94_therboot.lua", "/boot/94_therboot.lua") then return end
 	io.write("Done. Reboot? [Y/n]")
-	local yn = io.read()
+	local yn = (io.read() or ""):lower()
 	if yn:lower() ~= "n" then
 		print("Rebooting...")
 		require("computer").shutdown(true)
@@ -309,8 +442,12 @@ if ops.b or ops.build then
 end
 if ops.a or ops.all then
   print("Listing all installed packages:")
-  for file in fs.list("/usr/pkg") do
-    print(file)
+  if not fs.exists("/usr/pkg") then
+    print("No packages are installed.")
+  else
+    for file in fs.list("/usr/pkg") do
+      print(file)
+    end
   end
 end
 local function parse_version(version)
@@ -338,62 +475,77 @@ local function is_version_newer(local_ver, remote_ver)
   return false
 end
 
-if ops.u or ops.upgrade then
-  print("Preparing all packages upgrade...")
-
-  for file in fs.list("/usr/pkg") do
-    local pkgname = file:match("^(.-)_pkg%.tc$")
-    if pkgname then
-      local local_path = "/usr/pkg/" .. file
-      local f = io.open(local_path, "r")
-      local local_data = f:read("*a")
-      f:close()
-
-      local local_version = local_data:match("VERSION:(.+)$")
-
-      local remote_temp = "/tmp/latest_package.tc"
-      install_from_internet(
-        "https://raw.githubusercontent.com/Tavyza/TherOS_community_repo/main/" .. pkgname .. "/package.tc",
-        remote_temp
-      )
-
-      if not fs.exists(remote_temp) then
-        print("Could not fetch latest info for: " .. pkgname)
-        goto continue
-      end
-
-      local rf = io.open(remote_temp, "r")
-      local remote_data = rf:read("*a")
-      rf:close()
-      fs.remove(remote_temp)
-
-      local remote_version = remote_data:match("VERSION:(.+)$")
-
-      if not remote_version then
-        print("No VERSION in remote package for " .. pkgname .. ", skipping.")
-        goto continue
-      end
-
-      if not local_version or is_version_newer(local_version, remote_version) then
-        print("Upgrading " .. pkgname .. " from " .. (local_version or "unknown") .. " to " .. remote_version .. "...")
-        shell.execute("tocr -i " .. pkgname)
-      else
-        -- Optional: check if dependencies are still present
-        print(pkgname .. " is up to date, checking dependencies...")
-        for line in remote_data:gmatch("[^\r\n]+") do
-          local dep = line:match("DEPEND:(.+)$")
-          if dep and not fs.exists("/usr/lib/" .. dep:sub(8)) then
-            print("Missing dependency: " .. dep)
-            shell.execute("tocr -i " .. pkgname)
-            break
-          end
-        end
-      end
-
-      ::continue::
-    end
+local function upgrade_package(package, file)
+  local local_path = "/usr/pkg/" .. file
+  local local_data, local_error = read_file(local_path)
+  if not local_data then
+    print("Could not read " .. local_path .. ": " .. tostring(local_error))
+    return
+  end
+  local local_version = first_field(parse_manifest(local_data), "VERSION")
+  local remote_temp = "/tmp/latest_package.tc"
+  local downloaded, download_error = install_from_internet(
+    "https://raw.githubusercontent.com/JacobVanWie/TherOS_community_repo/main/" .. package .. "/package.tc",
+    remote_temp
+  )
+  if not downloaded then
+    print("Could not fetch latest info for " .. package .. ": " .. tostring(download_error))
+    return
   end
 
+  local remote_data, remote_error = read_file(remote_temp)
+  fs.remove(remote_temp)
+  if not remote_data then
+    print("Could not read latest info for " .. package .. ": " .. tostring(remote_error))
+    return
+  end
+  local remote_fields = parse_manifest(remote_data)
+  local remote_version = first_field(remote_fields, "VERSION")
+  if not remote_version then
+    print("No VERSION in remote package for " .. package .. ", skipping.")
+    return
+  end
+
+  if not local_version or is_version_newer(local_version, remote_version) then
+    print("Upgrading " .. package .. " from " .. (local_version or "unknown") .. " to " .. remote_version .. "...")
+    io.write("Continue? [Y/n] ")
+    if (io.read() or ""):lower() == "n" then
+      print("Skipping " .. package)
+      return
+    end
+    local upgraded, upgrade_error = install_package(package, {}, {})
+    if not upgraded then
+      print("Could not upgrade " .. package .. ": " .. tostring(upgrade_error))
+    end
+    return
+  end
+
+  print(package .. " is up to date, checking dependencies...")
+  for _, dependency in ipairs(remote_fields.DEPEND or {}) do
+    local relative = dependency:match("^src/lib/(.+)$")
+    if relative and not fs.exists("/usr/lib/" .. relative) then
+      print("Missing dependency: " .. dependency)
+      local repaired, repair_error = install_package(package, {}, {})
+      if not repaired then
+        print("Could not repair " .. package .. ": " .. tostring(repair_error))
+      end
+      return
+    end
+  end
+end
+
+if ops.u or ops.upgrade then
+  print("Preparing all packages upgrade...")
+  local packages = {}
+  for file in fs.list("/usr/pkg") do
+    local package = file:match("^(.-)_pkg%.tc$")
+    if package then
+      table.insert(packages, {name = package, file = file})
+    end
+  end
+  for _, package in ipairs(packages) do
+    upgrade_package(package.name, package.file)
+  end
   return
 end
 

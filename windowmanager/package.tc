@@ -1,25 +1,26 @@
 VERSION:2.0
 NAME:windowmanager
-DESC:A simple window manager that has been moved to the TOCR. Note: This downloads 1 file, it is an installer. Run "windowmanager" to install.
+DESC:A window manager for OpenOS. Run "windowmanager-install" once after installation to create its configuration.
 PROGRAM:src/bin/windowmanager.lua
+PROGRAM:windowmanager-install.lua
 
-DEPEND:src/lib/doc/docu
-DEPEND:src/lib/driver/keyboarddriver.lua
-DEPEND:src/lib/driver/networkdriver.lua
-DEPEND:src/lib/driver/printserver.lua
-DEPEND:src/lib/driver/usermanagement.lua
-DEPEND:src/lib/libs/crypt.lua
-DEPEND:src/lib/libs/guiElements.lua
-DEPEND:src/lib/libs/wm.lua
-DEPEND:src/lib/programs/cardreader.lua
-DEPEND:src/lib/programs/cardwriter.lua
-DEPEND:src/lib/programs/driverinfo.lua
-DEPEND:src/lib/programs/messenger.lua
-DEPEND:src/lib/programs/program_frame.lua
-DEPEND:src/lib/programs/startmenu_config.lua
-DEPEND:src/lib/programs/usermanager.lua
-DEPEND:src/lib/symbols/energymonitor.lua
-DEPEND:src/lib/symbols/memorymonitor.lua
-DEPEND:src/lib/symbols/network.lua
-DEPEND:src/lib/symbols/plugin_framework.lua
-DEPEND:src/lib/symbols/printer.lua
+DEPEND:src/lib/windowmanager/doc/docu
+DEPEND:src/lib/windowmanager/driver/keyboarddriver.lua
+DEPEND:src/lib/windowmanager/driver/networkdriver.lua
+DEPEND:src/lib/windowmanager/driver/printserver.lua
+DEPEND:src/lib/windowmanager/driver/usermanagement.lua
+DEPEND:src/lib/windowmanager/libs/crypt.lua
+DEPEND:src/lib/windowmanager/libs/guiElements.lua
+DEPEND:src/lib/windowmanager/libs/wm.lua
+DEPEND:src/lib/windowmanager/programs/cardreader.lua
+DEPEND:src/lib/windowmanager/programs/cardwriter.lua
+DEPEND:src/lib/windowmanager/programs/driverinfo.lua
+DEPEND:src/lib/windowmanager/programs/messenger.lua
+DEPEND:src/lib/windowmanager/programs/program_frame.lua
+DEPEND:src/lib/windowmanager/programs/startmenu_config.lua
+DEPEND:src/lib/windowmanager/programs/usermanager.lua
+DEPEND:src/lib/windowmanager/symbols/energymonitor.lua
+DEPEND:src/lib/windowmanager/symbols/memorymonitor.lua
+DEPEND:src/lib/windowmanager/symbols/network.lua
+DEPEND:src/lib/windowmanager/symbols/plugin_framework.lua
+DEPEND:src/lib/windowmanager/symbols/printer.lua

@@ -39,22 +39,42 @@ local driverTable = {
 
 local function save(name, tbl)
   print("saving " .. name)
-  local file = io.open(name, "w")
-  file:write(ser.serialize(tbl))
+  local file, reason = io.open(name, "w")
+  if not file then
+    error("Could not open " .. name .. " for writing: " .. tostring(reason))
+  end
+  local ok, write_error = file:write(ser.serialize(tbl))
+  if not ok then
+    file:close()
+    error("Could not write " .. name .. ": " .. tostring(write_error))
+  end
   file:close()
 end
 
 
-function load(name)
-  local file = io.open(name, "r")
-  local tmpTable = ser.unserialize(file:read("*all"))
+local function load(name)
+  local file, reason = io.open(name, "r")
+  if not file then
+    error("Could not open " .. name .. ": " .. tostring(reason) .. ". Run windowmanager save-config first.")
+  end
+  local data = file:read("*a")
   file:close()
+  local tmpTable, unserialize_error = ser.unserialize(data)
+  if type(tmpTable) ~= "table" then
+    error("Could not parse " .. name .. ": " .. tostring(unserialize_error))
+  end
   return tmpTable
 end
 
 if args[1] == "save-config" then
+  local fs = require("filesystem")
+  local created, reason = fs.makeDirectory("/etc/windowmanager")
+  if not created and not fs.exists("/etc/windowmanager") then
+    error("Could not create /etc/windowmanager: " .. tostring(reason))
+  end
+  local adminUserPassword, adminUserPassword2
   term.write("Admin user name : ")
-  adminUserName = text.trim(term.read())
+  local adminUserName = text.trim(term.read())
   
   while adminUserPassword ~= adminUserPassword2 or adminUserPassword == "" or adminUserPassword == nil do
     term.write("Admin user password : ")
@@ -69,8 +89,15 @@ if args[1] == "save-config" then
   print("saving /etc/windowmanager/passwd")
   local k = crypt.string2key(adminUserPassword)
   local password = crypt.crypt(adminUserPassword,k)
-  local file = io.open("/etc/windowmanager/passwd","w")
-  file:write(adminUserName .. ":99:" .. password)
+  local file, open_error = io.open("/etc/windowmanager/passwd","w")
+  if not file then
+    error("Could not open password file: " .. tostring(open_error))
+  end
+  local written, write_error = file:write(adminUserName .. ":99:" .. password)
+  if not written then
+    file:close()
+    error("Could not write password file: " .. tostring(write_error))
+  end
   file:close()
   
   computer.removeUser(adminUserName)		-- just in case

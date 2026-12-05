@@ -62,5 +62,5 @@ while running == true do
     gui.drawElement(window, copyrightLabel)
   end
   
-  os.sleep(0.000001)
+  os.sleep(0.05)
 end

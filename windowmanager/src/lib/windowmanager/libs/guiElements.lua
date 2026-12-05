@@ -1370,7 +1370,7 @@ function guiElements.fileSelect(param)
   wm.raiseWindow(window)
   
   while running == true do
-    os.sleep(0.00001)
+    os.sleep(0.05)
   end
   if canceled == false then
     return true, filesystem.canonical(Path .. "/" .. guiElements.getElementText(filenameInput))

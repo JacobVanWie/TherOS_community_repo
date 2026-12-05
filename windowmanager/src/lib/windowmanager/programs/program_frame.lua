@@ -66,7 +66,7 @@ wm.raiseWindow(window)
 while running == true do
   if wm.getActiveWindow() == window then					-- prevent window from updating, if it is not the top windows
   end
-os.sleep(0.000001)
+os.sleep(0.05)
 end
 
 if myID > 0 then 

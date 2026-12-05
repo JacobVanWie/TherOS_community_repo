@@ -1,5 +1,6 @@
 local crypt = {}
 
+local has_computer, computer = pcall(require, "computer")
 local mask = 0xFFFFFFFF
 local rounds = 512
 local constants = {
@@ -119,8 +120,11 @@ end
 
 local function password_digest(password, salt, count)
   local digest = sha256(salt .. "\0" .. password)
-  for _ = 2, count do
+  for iteration = 2, count do
     digest = sha256(digest .. salt .. password)
+    if iteration % 8 == 0 and has_computer and type(computer.pullSignal) == "function" then
+      computer.pullSignal(0)
+    end
   end
   return digest
 end

@@ -193,5 +193,5 @@ end
 
 local running = true
 while running == true do
-  os.sleep(0)
+  event.pull()
 end

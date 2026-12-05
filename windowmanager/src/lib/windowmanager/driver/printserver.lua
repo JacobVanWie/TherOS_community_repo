@@ -703,7 +703,7 @@ function printServer.showSelectPrinterDialog(fromManager)
     gui.drawElement(PrinterListWindow, labelLocation)
     gui.setElementText(labelDescription, List[selectedPrinter].description)
     gui.drawElement(PrinterListWindow, labelDescription)
-    os.sleep(0.00001)
+    os.sleep(0.05)
   end
   
   return selectedPrinter

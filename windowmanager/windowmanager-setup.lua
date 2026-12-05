@@ -1,6 +1,6 @@
 print([[
     ===========================================================
-    Windowmanager 2.2
+    Windowmanager 2.3
     Maintained by TherOS
     -----------------------------------------------------------
     This command initializes the window-manager configuration.

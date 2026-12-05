@@ -212,5 +212,5 @@ while running == true do
   if wm.getActiveWindow() == window and window.moving == false then
   end
   
-  os.sleep(0.000001)
+  os.sleep(0.05)
 end

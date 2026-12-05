@@ -110,8 +110,9 @@ local function download(url, path)
   if not called then
     return nil, "Request failed: " .. tostring(response)
   end
-  if type(response) ~= "function" then
-    return nil, "Request failed: " .. tostring(request_error or "invalid response stream")
+  local response_type = type(response)
+  if response_type ~= "function" and response_type ~= "table" and response_type ~= "userdata" then
+    return nil, "Request failed: " .. tostring(request_error or ("invalid response stream (" .. response_type .. ")"))
   end
 
   local directory = path:match("^(.*)/[^/]+$")
@@ -129,7 +130,48 @@ local function download(url, path)
 
   local bytes = 0
   local success, stream_error = pcall(function()
-    local chunk, read_error = response()
+    local next_chunk
+    if response_type == "function" then
+      next_chunk = response
+    else
+      local function call_response_method(name, ...)
+        local method = response[name]
+        if type(method) ~= "function" then
+          error("Response handle does not provide " .. name .. "()")
+        end
+        local called, first, second, third = pcall(method, ...)
+        if called then
+          return first, second, third
+        end
+        local retried, retry_first, retry_second, retry_third = pcall(method, response, ...)
+        if retried then
+          return retry_first, retry_second, retry_third
+        end
+        error(tostring(first) .. "; " .. tostring(retry_first))
+      end
+
+      if type(response.finishConnect) == "function" then
+        local connected, connect_error = call_response_method("finishConnect")
+        if connected == false then
+          error("Could not establish the HTTP connection: " .. tostring(connect_error))
+        end
+      end
+      if type(response.response) == "function" then
+        local status, message = call_response_method("response")
+        if type(status) == "number" and (status < 200 or status >= 300) then
+          error("HTTP request returned " .. tostring(status) .. " " .. tostring(message))
+        end
+      end
+      next_chunk = function()
+        local chunk, read_error = call_response_method("read", 4096)
+        if chunk == "" then
+          return nil
+        end
+        return chunk, read_error
+      end
+    end
+
+    local chunk, read_error = next_chunk()
     while chunk do
       if type(chunk) ~= "string" then
         error("Response stream returned a non-string chunk")
@@ -139,13 +181,23 @@ local function download(url, path)
         error("Could not write " .. temporary .. ": " .. tostring(write_error))
       end
       bytes = bytes + #chunk
-      chunk, read_error = response()
+      chunk, read_error = next_chunk()
     end
     if read_error then
       error(read_error)
     end
   end)
 
+  if response_type ~= "function" and type(response.close) == "function" then
+    local close_ok, close_error = pcall(response.close)
+    if not close_ok then
+      close_ok, close_error = pcall(response.close, response)
+    end
+    if success and not close_ok then
+      success = false
+      stream_error = close_error
+    end
+  end
   local closed, close_error = output:close()
   if not success then
     filesystem.remove(temporary)

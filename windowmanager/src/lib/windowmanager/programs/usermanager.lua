@@ -23,18 +23,34 @@ local List, Slider, levelInput, window, errorLabel, passwordInput, secondPasswor
 
 local function update()
   userlist = user.getUserList()
+  if selectedUser > #userlist then
+    selectedUser = #userlist
+  end
   gui.clearElementData(List)
   for i = 1, #userlist do
     gui.insertElementData(List, userlist[i].user)
   end
   gui.setElementMax(Slider, #userlist)
-  gui.setElementText(levelInput, tostring(userlist[selectedUser].level))
+  if #userlist == 0 then
+    selectedUser = 0
+    gui.setElementText(levelInput, "")
+    gui.setElementMin(Slider, 0)
+    gui.setElementValue(Slider, 0)
+  else
+    selectedUser = math.max(selectedUser, 1)
+    gui.setElementMin(Slider, 1)
+    gui.setElementValue(Slider, selectedUser)
+    gui.setElementText(levelInput, tostring(userlist[selectedUser].level))
+  end
   gui.drawElement(window, List)
   gui.drawElement(window, levelInput)
 end
 
 local function levelInputCallback(self, win)
   local l = gui.getElementText(levelInput)
+  if not selectedUser or not userlist[selectedUser] or not tonumber(l) then
+    return
+  end
   local us = userlist[selectedUser].user
   user.setLevel(us, tonumber(l))
   update()
@@ -62,6 +78,11 @@ function okButtonCallback(self, win)
     return
   end
   local l = tonumber(gui.getElementText(newLevelInput))
+  if not l or l % 1 ~= 0 then
+    gui.setElementText(errorLabel, "Enter a whole-number level.")
+    gui.drawElement(newWindow, errorLabel)
+    return
+  end
   if l > 99 then
     gui.setElementText(errorLabel, "Level too hight!")
     gui.drawElement(newWindow, errorLabel)
@@ -80,11 +101,12 @@ function okButtonCallback(self, win)
   end
   local r, t = user.addUser(us, p1, l)
   if r ~= true then
-    gui.setElementText(errorLabel, t)
+    gui.setElementText(errorLabel, tostring(t or "Could not add user."))
     gui.drawElement(newWindow, errorLabel)
     os.sleep(1)
     gui.setElementText(errorLabel, "")
     gui.drawElement(newWindow, errorLabel)
+    return
   end
   update()
   wm.closeWindow(win)
@@ -140,8 +162,10 @@ local function addCallback(self, win)
 end
 
 local function removeCallback(self, win)
-  user.remove(userlist[selectedUser].user)
-  update()
+  if selectedUser and userlist[selectedUser] then
+    user.remove(userlist[selectedUser].user)
+    update()
+  end
 end
 
 

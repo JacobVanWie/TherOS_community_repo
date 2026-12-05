@@ -1,8 +1,3 @@
---FIXME: Frames need a new draw function. problems with dimensions
---FIXME: 
-
-
-
 local component = require("component")
 local gpu = component.gpu
 local event = require("event")
@@ -979,7 +974,7 @@ function guiElements.newHSlider(x, y, w, callback)
 end
 
 function guiElements.newFrame(x, y, w, h)
-  self = wm.newElement("frame", x, y, w, h - 1)		--FIXME: NO! FUCK IT! Size correction in draw function is more complicated, then this
+  self = wm.newElement("frame", x, y, w, h - 1)
   self.drawCallback = drawFrame
   self.background = Color.FrameBackground
   self.foreground = Color.FrameForeground

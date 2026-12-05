@@ -48,17 +48,25 @@ local startMenuTable = {}
 local window, closeButton, menuEntryInput, programInput, paramInput, levelInput
 
 local function redrawTextFields()
-  gui.setElementText(menuEntryInput, startMenuTable[listSelectedEntry].name)
+  local entry = startMenuTable[listSelectedEntry]
+  if not entry then
+    for _, field in ipairs({menuEntryInput, programInput, paramInput, levelInput}) do
+      gui.setElementText(field, "")
+      gui.drawElement(window, field)
+    end
+    return
+  end
+  gui.setElementText(menuEntryInput, entry.name)
   gui.drawElement(window, menuEntryInput)
-  gui.setElementText(programInput, startMenuTable[listSelectedEntry].path)
+  gui.setElementText(programInput, entry.path)
   gui.drawElement(window, programInput)
-  if startMenuTable[listSelectedEntry].param then
-    gui.setElementText(paramInput, startMenuTable[listSelectedEntry].param)
+  if entry.param then
+    gui.setElementText(paramInput, entry.param)
   else
     gui.setElementText(paramInput, "")
   end
   gui.drawElement(window, paramInput)
-  gui.setElementText(levelInput, tostring(startMenuTable[listSelectedEntry].level))
+  gui.setElementText(levelInput, tostring(entry.level))
   gui.drawElement(window, levelInput)
 end
 
@@ -80,12 +88,15 @@ local function insertButtonCallback(self, win)
 end
 
 local function removeButtonCallback(self, win)
+  if not startMenuTable[listSelectedEntry] then
+    return
+  end
   gui.removeElementData(List, listSelectedEntry)
   
   table.remove(startMenuTable, listSelectedEntry)
   
   listSelectedEntry = 1
-  gui.setElementMax(listSlider, #List.data)
+  gui.setElementMax(listSlider, math.max(1, #List.data))
   gui.setElementSelected(List, 1)
   gui.drawElement(window, List)
   gui.setElementValue(listSlider, 1)

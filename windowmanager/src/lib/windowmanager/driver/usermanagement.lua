@@ -2,6 +2,7 @@ local component = require("component")
 local gpu = component.gpu
 local computer = require("computer")
 local modem = component.modem
+local filesystem = require("filesystem")
 local wm = require("windowmanager/libs/wm")
 local gui = require("windowmanager/libs/guiElements")
 local crypt = require("windowmanager/libs/crypt")
@@ -13,7 +14,7 @@ local version = "1.0"
 
 
 -- see if the file exists
-function file_exists(file)
+local function file_exists(file)
   local f = io.open(file, "rb")
   if not f then return false end
   f:close()
@@ -22,7 +23,7 @@ end
 
 -- get all lines from a file, returns an empty 
 -- list/table if the file does not exist
-function lines_from(file)
+local function lines_from(file)
   if not file_exists(file) then return {} end
   local input, reason = io.open(file, "r")
   if not input then
@@ -43,36 +44,68 @@ local password = ""
 local level = 0
 
 local userPasswordTable = {}
+local loginWindow
+local nameInput
+local passwordInput
 
 function writePasswd()
-  local file, reason = io.open("/etc/windowmanager/passwd","w")
-  if not file then
-    error("Could not open password file for writing: " .. tostring(reason))
+  local path = "/etc/windowmanager/passwd"
+  local temporary = path .. ".tmp"
+  local backup = path .. ".bak"
+  if filesystem.exists(backup) then
+    error("Password recovery file exists at " .. backup .. "; inspect it before changing passwords.")
   end
+  filesystem.remove(temporary)
+  local file, reason = io.open(temporary, "w")
+  if not file then
+    error("Could not open temporary password file for writing: " .. tostring(reason))
+  end
+  local lines = {}
   for i = 1, #userPasswordTable do
-    local ok, write_error = file:write(
-      userPasswordTable[i].user .. ":" .. tonumber(userPasswordTable[i].level) .. ":" .. userPasswordTable[i].password .. "\n"
-    )
-    if not ok then
-      file:close()
-      error("Could not write password file: " .. tostring(write_error))
+    lines[i] = userPasswordTable[i].user .. ":" .. tonumber(userPasswordTable[i].level)
+      .. ":" .. userPasswordTable[i].password .. "\n"
+  end
+  local ok, write_error = file:write(table.concat(lines))
+  if not ok then
+    file:close()
+    filesystem.remove(temporary)
+    error("Could not write password file: " .. tostring(write_error))
+  end
+  local closed, close_error = file:close()
+  if not closed then
+    filesystem.remove(temporary)
+    error("Could not close password file: " .. tostring(close_error))
+  end
+  if filesystem.exists(path) then
+    local moved, move_error = filesystem.rename(path, backup)
+    if not moved then
+      filesystem.remove(temporary)
+      error("Could not preserve the existing password file: " .. tostring(move_error))
     end
   end
-  file:close()
+  local moved, move_error = filesystem.rename(temporary, path)
+  if not moved then
+    local restored, restore_error = true, nil
+    if filesystem.exists(backup) then
+      restored, restore_error = filesystem.rename(backup, path)
+    end
+    filesystem.remove(temporary)
+    if not restored then
+      error("Could not install the new password file: " .. tostring(move_error)
+        .. "; could not restore the previous file: " .. tostring(restore_error))
+    end
+    error("Could not install the new password file: " .. tostring(move_error))
+  end
+  filesystem.remove(backup)
 end
 
 function cryptPassword(password)
-  local k = crypt.string2key(password)
-  return crypt.crypt(password,k)
+  return crypt.hashPassword(password)
 end
 
-function checkPassword(pass, key)
-  local k = crypt.string2key(key)
-  local p = crypt.crypt(pass, k, true)
-  if p == key then
-    return true
-  end
-  return false
+local function checkPassword(stored, password)
+  return crypt.verifyPassword(stored, password)
+    or crypt.verifyLegacyPassword(stored, password)
 end
 
 local function readPasswd()
@@ -94,14 +127,23 @@ local function readPasswd()
 end
 
 function user.addUser(username, password, level)
+  if type(username) ~= "string" or not username:match("^[%w_.%-]+$") then
+    return false, "invalid user name"
+  end
+  if type(password) ~= "string" or password == "" or password:find("[\r\n:]") then
+    return false, "invalid password"
+  end
+  if type(level) ~= "number" or level % 1 ~= 0 or level < 0 or level > 99 then
+    return false, "invalid access level"
+  end
+  readPasswd()
   for i = 1, #userPasswordTable do
     if userPasswordTable[i].user == username then
       return false, "user exists"
     end
   end
-  computer.removeUser(username)					-- just in case
-  r, t = computer.addUser(username)
-  if r == true then
+  local added, reason = computer.addUser(username)
+  if added == true then
     local tmpTable = {}
     tmpTable.user = username
     tmpTable.level = level
@@ -110,25 +152,34 @@ function user.addUser(username, password, level)
     writePasswd()
     return true
   else
-    return r, t
+    return false, reason
   end
 end
 
 function user.remove(username)
   readPasswd()
+  local index
   for i = 1, #userPasswordTable do
     if userPasswordTable[i].user == username then
-      num = i
+      index = i
       break
     end
   end
-  if computer.removeUser(username) == true then
-    table.remove(userPasswordTable, num)
-    writePasswd()
+  if not index then
+    return false, "user does not exist"
   end
+  if computer.removeUser(username) == true then
+    table.remove(userPasswordTable, index)
+    writePasswd()
+    return true
+  end
+  return false, "could not remove OpenOS user"
 end
 
 function user.changePassword(username, oldPassword, password)
+  if type(password) ~= "string" or password == "" or password:find("[\r\n:]") then
+    return false
+  end
   readPasswd()
   local num = 0
   for i = 1, #userPasswordTable do
@@ -153,6 +204,9 @@ function user.changePassword(username, oldPassword, password)
 end
 
 function user.setLevel(username, level)
+  if type(level) ~= "number" or level % 1 ~= 0 or level < 0 or level > 99 then
+    return false
+  end
   readPasswd()
   local num = 0
   for i = 1, #userPasswordTable do
@@ -178,7 +232,9 @@ end
 function user.getLevel(username)
   readPasswd()
   for i = 1, #userPasswordTable do
-    return userPasswordTable[i].level
+    if userPasswordTable[i].user == username then
+      return userPasswordTable[i].level
+    end
   end
   return -1
 end
@@ -206,13 +262,17 @@ local function loginCallback(self, win)
 	break
       end
     end
-    if checkPassword(p, password) == true then
+    if checkPassword(p, password) then
       wm.setUserLevel(tonumber(userPasswordTable[num].level))
       activeUser = username
       wm.setUsername(username)
+      if not crypt.isPasswordHash(p) then
+        userPasswordTable[num].password = cryptPassword(password)
+        writePasswd()
+      end
       gui.setElementText(nameInput, "")
       gui.setElementText(passwordInput, "")
-      wm.closeWindow(window)
+      wm.closeWindow(loginWindow)
       wm.blockMouse(false) 
     end
   end
@@ -250,26 +310,26 @@ function user.login()
   local windowWidth = 40
   local windowHeight = 7
   
-  local window = wm.newWindow(math.floor(ScreenWidth/2) - math.floor(windowWidth/2), math.floor(ScreenHeight/2) - math.floor(windowHeight/2), windowWidth, windowHeight, "Login")
-  wm.disableWindowButtons(window, true)
-  wm.setWindowSticky(window, true)
+  loginWindow = wm.newWindow(math.floor(ScreenWidth/2) - math.floor(windowWidth/2), math.floor(ScreenHeight/2) - math.floor(windowHeight/2), windowWidth, windowHeight, "Login")
+  wm.disableWindowButtons(loginWindow, true)
+  wm.setWindowSticky(loginWindow, true)
 
-  wm.addElement(window, gui.newLabel(2, 2, 11, 1, "Username :"))
-  wm.addElement(window, gui.newLabel(2, 4, 11, 1, "Password :"))
+  wm.addElement(loginWindow, gui.newLabel(2, 2, 11, 1, "Username :"))
+  wm.addElement(loginWindow, gui.newLabel(2, 4, 11, 1, "Password :"))
   
   nameInput = gui.newInput(13, 2, 25, "", inputNameCallback)
   passwordInput = gui.newInput(13, 4, 25, "", inputPasswordCallback)
-  wm.addElement(window, nameInput)
+  wm.addElement(loginWindow, nameInput)
   gui.setElementProtected(passwordInput, true)
-  wm.addElement(window, passwordInput)
+  wm.addElement(loginWindow, passwordInput)
   
   
-  wm.addElement(window, gui.newLine( 1, 5, windowWidth -2))
+  wm.addElement(loginWindow, gui.newLine( 1, 5, windowWidth -2))
 
   local CloseButton = gui.newButton(math.floor(windowWidth/2) - 3, windowHeight - 1, 5, 1, "login", loginCallback)
-  wm.addElement(window, CloseButton)
+  wm.addElement(loginWindow, CloseButton)
 
-  wm.raiseWindow(window)
+  wm.raiseWindow(loginWindow)
   gui.setElementIgnoreMouseBlock(nameInput, true)
   gui.setElementIgnoreMouseBlock(passwordInput, true)
   gui.setElementIgnoreMouseBlock(CloseButton, true)
@@ -283,8 +343,7 @@ function user.logout()
   username = ""
   password = ""
   level = 0
-  wm.raiseWindow(window)
-  wm.blockMouse(true)
+  user.login()
 end
 
 

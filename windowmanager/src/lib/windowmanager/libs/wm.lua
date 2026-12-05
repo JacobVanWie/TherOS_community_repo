@@ -772,37 +772,20 @@ function Menu:onTouch(x, y, b)
     return
   end
   if b == 0 then						-- menus will only accept left mouse button
-    -- touch is inside menu
-    if x >= self.x and x <= self.x + self.w - 1 then
-      if y >= self.y and y <= self.y + #self.entries then
--- FIXME: Need to be redone, because sometimes the wrong window is selected if menu is shown over a window.
-	--Then the window under the menu will become the active one
-	if self.useFrame == true then
-	  self.selected = y - self.y
---	  restoreMenuBackground(self)
-	  self:draw()
-	  os.sleep(0.1)						-- give user a chance to see the click :-)
---	  restoreMenuBackground(self)
-	  self.callback(y - self.y)
-	else
-	  self.selected = y - self.y + 1
---	  restoreMenuBackground(self)
-	  self:draw()
-	  os.sleep(0.1)						-- give user a chance to see the click :-)
---	  restoreMenuBackground(self)
-	  self.callback(y - self.y + 1)
-	end
-      end
-    else
---      restoreMenuBackground(self)
+    local firstEntryY = self.y + (self.useFrame and 1 or 0)
+    local lastEntryY = firstEntryY + #self.entries - 1
+    if x >= self.x and x <= self.x + self.w - 1
+      and y >= firstEntryY and y <= lastEntryY then
+      local entry = y - firstEntryY + 1
+      self.selected = entry
+      self:draw()
+      os.sleep(0.1)
+      self.callback(entry)
     end
-  else
---    restoreMenuBackground(self)
   end
-    -- at last deactivate menu and get back to window handling
-    menuIsActive = 0
-    clearScreen()
-    redrawAllWindows()
+  menuIsActive = 0
+  clearScreen()
+  redrawAllWindows()
 end
 
 

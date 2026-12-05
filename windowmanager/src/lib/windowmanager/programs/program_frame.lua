@@ -11,7 +11,7 @@ local gui = require("windowmanager/libs/guiElements")
 local printserver = require("windowmanager/driver/printserver")
 local networkdriver = require("windowmanager/driver/networkdriver")
 local user = require("windowmanager/driver/usermanagement")
-local keyboard = require("windowmanager/driver/keyboard.lua")
+local keyboard = require("windowmanager/driver/keyboarddriver")
 
 
 local ScreenWidth, screenHeight = gpu.getResolution()

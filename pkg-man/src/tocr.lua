@@ -22,6 +22,37 @@ tocr -h, --help                 -- displays this help message
 Internet card required to install/update/list repository.
 ]]
 
+local function replace_file(temporary, file)
+  local backup = file .. ".bak"
+  if fs.exists(backup) then
+    fs.remove(temporary)
+    return nil, "Recovery backup exists at " .. backup .. "; inspect it before replacing this file."
+  end
+  if fs.exists(file) then
+    local moved, move_error = fs.rename(file, backup)
+    if not moved then
+      fs.remove(temporary)
+      return nil, "Could not preserve existing " .. file .. ": " .. tostring(move_error)
+    end
+  end
+
+  local moved, move_error = fs.rename(temporary, file)
+  if not moved then
+    local restored, restore_error = true, nil
+    if fs.exists(backup) then
+      restored, restore_error = fs.rename(backup, file)
+    end
+    fs.remove(temporary)
+    if not restored then
+      return nil, "Could not install " .. file .. ": " .. tostring(move_error)
+        .. "; could not restore the previous file: " .. tostring(restore_error)
+    end
+    return nil, "Could not install " .. file .. ": " .. tostring(move_error)
+  end
+  fs.remove(backup)
+  return true
+end
+
 local function install_from_internet(url, file)
   if not int then
     return nil, "Internet component not available."
@@ -89,31 +120,7 @@ local function install_from_internet(url, file)
     return nil, "The server returned an empty response."
   end
 
-  local backup = file .. ".bak"
-  fs.remove(backup)
-  if fs.exists(file) then
-    local moved, move_error = fs.rename(file, backup)
-    if not moved then
-      fs.remove(temporary)
-      return nil, "Could not preserve existing " .. file .. ": " .. tostring(move_error)
-    end
-  end
-
-  local moved, move_error = fs.rename(temporary, file)
-  if not moved then
-    local restored, restore_error = true, nil
-    if fs.exists(backup) then
-      restored, restore_error = fs.rename(backup, file)
-    end
-    fs.remove(temporary)
-    if not restored then
-      return nil, "Could not install " .. file .. ": " .. tostring(move_error)
-        .. "; could not restore the previous file: " .. tostring(restore_error)
-    end
-    return nil, "Could not install " .. file .. ": " .. tostring(move_error)
-  end
-  fs.remove(backup)
-  return true
+  return replace_file(temporary, file)
 end
 
 local function read_file(path)
@@ -139,7 +146,8 @@ local function parse_manifest(data)
 end
 
 local function relative_source_path(path)
-  if type(path) ~= "string" or path:sub(1, 1) == "/" then
+  if type(path) ~= "string" or path == "" or path:sub(1, 1) == "/"
+    or path:find("\\", 1, true) or path:find("[%c]") then
     return nil
   end
   for part in path:gmatch("[^/]+") do
@@ -148,6 +156,16 @@ local function relative_source_path(path)
     end
   end
   return path
+end
+
+local function source_filename(source)
+  local path = source:gsub("[?#].*$", ""):gsub("/+$", "")
+  local filename = path:match("([^/]+)$")
+  if not filename or filename == "." or filename == ".."
+    or not filename:match("^[%w_.%-]+$") then
+    return nil
+  end
+  return filename
 end
 
 local function install_package(package, installed, installing)
@@ -163,21 +181,24 @@ local function install_package(package, installed, installing)
   installing[package] = true
 
   local manifest_path = "/usr/pkg/" .. package .. "_pkg.tc"
+  local staged_manifest = "/tmp/tocr-" .. package .. "-package.tc"
   local downloaded, download_error = install_from_internet(
     "https://raw.githubusercontent.com/JacobVanWie/TherOS_community_repo/main/" .. package .. "/package.tc",
-    manifest_path
+    staged_manifest
   )
   if not downloaded then
     installing[package] = nil
     return nil, "Could not fetch package.tc for " .. package .. ": " .. tostring(download_error)
   end
-  local data, read_error = read_file(manifest_path)
+  local data, read_error = read_file(staged_manifest)
   if not data then
+    fs.remove(staged_manifest)
     installing[package] = nil
-    return nil, "Could not read " .. manifest_path .. ": " .. tostring(read_error)
+    return nil, "Could not read package manifest for " .. package .. ": " .. tostring(read_error)
   end
   local fields = parse_manifest(data)
   if not fields.NAME or not fields.VERSION then
+    fs.remove(staged_manifest)
     installing[package] = nil
     return nil, "Downloaded package manifest is invalid."
   end
@@ -186,6 +207,7 @@ local function install_package(package, installed, installing)
     local source = relative_source_path(dependency)
     local relative = source and source:match("^src/lib/(.+)$")
     if not relative then
+      fs.remove(staged_manifest)
       installing[package] = nil
       return nil, "Invalid library dependency path: " .. dependency
     end
@@ -195,19 +217,27 @@ local function install_package(package, installed, installing)
       target
     )
     if not downloaded then
+      fs.remove(staged_manifest)
       installing[package] = nil
       return nil, "Could not install dependency " .. dependency .. ": " .. tostring(download_error)
     end
   end
 
   for _, source in ipairs(fields["DEPEND-source"] or {}) do
-    local filename = source:gsub("[?#].*$", ""):match("([^/]+)$")
+    local filename = source_filename(source)
+    if source:match("^https://") == nil then
+      installing[package] = nil
+      fs.remove(staged_manifest)
+      return nil, "Dependency source must use HTTPS: " .. source
+    end
     if not filename or filename == "" then
+      fs.remove(staged_manifest)
       installing[package] = nil
       return nil, "Could not identify dependency filename from " .. source
     end
     downloaded, download_error = install_from_internet(source, "/usr/lib/" .. filename)
     if not downloaded then
+      fs.remove(staged_manifest)
       installing[package] = nil
       return nil, "Could not install dependency " .. source .. ": " .. tostring(download_error)
     end
@@ -216,6 +246,7 @@ local function install_package(package, installed, installing)
   for _, dependency in ipairs(fields["DEPEND-package"] or {}) do
     local dependency_installed, dependency_error = install_package(dependency, installed, installing)
     if not dependency_installed then
+      fs.remove(staged_manifest)
       installing[package] = nil
       return nil, dependency_error
     end
@@ -225,6 +256,7 @@ local function install_package(package, installed, installing)
     local source = relative_source_path(program)
     local filename = source and source:match("([^/]+)$")
     if not filename then
+      fs.remove(staged_manifest)
       installing[package] = nil
       return nil, "Invalid program path: " .. program
     end
@@ -233,24 +265,46 @@ local function install_package(package, installed, installing)
       "/usr/bin/" .. filename
     )
     if not downloaded then
+      fs.remove(staged_manifest)
       installing[package] = nil
       return nil, "Could not install program " .. program .. ": " .. tostring(download_error)
     end
   end
 
   for _, source in ipairs(fields["PROGRAM-source"] or {}) do
-    local filename = source:gsub("[?#].*$", ""):match("([^/]+)$")
+    local filename = source_filename(source)
+    if source:match("^https://") == nil then
+      installing[package] = nil
+      fs.remove(staged_manifest)
+      return nil, "Program source must use HTTPS: " .. source
+    end
     if not filename or filename == "" then
+      fs.remove(staged_manifest)
       installing[package] = nil
       return nil, "Could not identify program filename from " .. source
     end
     downloaded, download_error = install_from_internet(source, "/usr/bin/" .. filename)
     if not downloaded then
+      fs.remove(staged_manifest)
       installing[package] = nil
       return nil, "Could not install program " .. source .. ": " .. tostring(download_error)
     end
   end
 
+  if package == "windowmanager" and fs.exists("/usr/bin/windowmanager-install.lua") then
+    local removed, remove_error = fs.remove("/usr/bin/windowmanager-install.lua")
+    if not removed and fs.exists("/usr/bin/windowmanager-install.lua") then
+      fs.remove(staged_manifest)
+      installing[package] = nil
+      return nil, "Could not remove the obsolete windowmanager-install command: " .. tostring(remove_error)
+    end
+  end
+
+  local manifest_installed, manifest_error = replace_file(staged_manifest, manifest_path)
+  if not manifest_installed then
+    installing[package] = nil
+    return nil, "Could not record package installation: " .. tostring(manifest_error)
+  end
   installing[package] = nil
   installed[package] = true
   return true
@@ -312,7 +366,7 @@ local function remove_package(package)
     table.insert(programs, source)
   end
   for _, program in ipairs(programs) do
-    local filename = program:gsub("[?#].*$", ""):match("([^/]+)$")
+    local filename = source_filename(program)
     if filename then
       local path = "/usr/bin/" .. filename
       fs.remove(path)

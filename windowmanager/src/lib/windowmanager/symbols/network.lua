@@ -24,18 +24,31 @@ local myID = args[1]
 local myIcon = args[4]
 
 local running = true
+local resetTimer
 
 
 local function modemReceiveCallback(_, _, from, port, distance, ...)
   wm.drawSymbol(myID, 0x00FF00)
-  os.sleep(0.2)
-  wm.drawSymbol(myID)
+  if resetTimer then
+    event.cancel(resetTimer)
+  end
+  resetTimer = event.timer(0.2, function()
+    resetTimer = nil
+    if running then
+      wm.drawSymbol(myID)
+    end
+  end, 1)
 end
 
 if args[2] == "load" then
   event.listen("modem_message", modemReceiveCallback)
 
 elseif args[2] == "unload" then
+  running = false
+  if resetTimer then
+    event.cancel(resetTimer)
+    resetTimer = nil
+  end
   event.ignore("modem_message", modemReceiveCallback)
   
   

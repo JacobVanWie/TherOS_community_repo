@@ -3,7 +3,7 @@ print([[
     Windowmanager 1.2
     Maintained by TherOS
     -----------------------------------------------------------
-    This installer uses the files installed by TOCR.
+    This command initializes the window-manager configuration.
     ===========================================================
 ]])
 
@@ -16,6 +16,26 @@ for _, directory in ipairs({"/usr/bin", "/usr/lib/windowmanager", "/etc/windowma
     io.stderr:write("Could not create " .. directory .. ": " .. tostring(reason) .. "\n")
     return
   end
+end
+
+local configuration = {
+  "/etc/windowmanager/passwd",
+  "/etc/windowmanager/symbol.tbl",
+  "/etc/windowmanager/startmenu.tbl",
+  "/etc/windowmanager/driver.tbl",
+}
+local existing = 0
+for _, path in ipairs(configuration) do
+  if fs.exists(path) then
+    existing = existing + 1
+  end
+end
+if existing == #configuration then
+  io.stderr:write("Window-manager configuration already exists; it was left unchanged.\n")
+  return
+elseif existing > 0 then
+  io.stderr:write("Partial window-manager configuration exists; review /etc/windowmanager before running setup.\n")
+  return
 end
 
 local required_files = {

@@ -72,23 +72,47 @@ if args[1] == "save-config" then
   if not created and not fs.exists("/etc/windowmanager") then
     error("Could not create /etc/windowmanager: " .. tostring(reason))
   end
-  local adminUserPassword, adminUserPassword2
-  term.write("Admin user name : ")
-  local adminUserName = text.trim(term.read())
-  
-  while adminUserPassword ~= adminUserPassword2 or adminUserPassword == "" or adminUserPassword == nil do
-    term.write("Admin user password : ")
-    adminUserPassword = text.trim(term.read({pwchar = "*"}))
-    term.write("Again : ")
-    adminUserPassword2 = text.trim(term.read({pwchar = "*"}))
-    if adminUserPassword ~= adminUserPassword2 then
-      print("Passwords not matching")
+  for _, path in ipairs({
+    "/etc/windowmanager/passwd",
+    "/etc/windowmanager/symbol.tbl",
+    "/etc/windowmanager/startmenu.tbl",
+    "/etc/windowmanager/driver.tbl",
+  }) do
+    if fs.exists(path) then
+      error("Window-manager configuration already exists; refusing to overwrite " .. path)
     end
   end
+  local adminUserPassword, adminUserPassword2
+  local adminUserName
+  repeat
+    term.write("Admin user name : ")
+    local entered = term.read()
+    if not entered then
+      error("No administrator username was entered.")
+    end
+    adminUserName = text.trim(entered)
+    if not adminUserName:match("^[%w_.%-]+$") then
+      print("Use only letters, numbers, periods, underscores, and hyphens in the username.")
+    end
+  until adminUserName:match("^[%w_.%-]+$")
+  
+  repeat
+    term.write("Admin user password : ")
+    adminUserPassword = term.read({pwchar = "*"})
+    term.write("Again : ")
+    adminUserPassword2 = term.read({pwchar = "*"})
+    if not adminUserPassword or not adminUserPassword2 then
+      error("No administrator password was entered.")
+    end
+    if adminUserPassword == "" or adminUserPassword:find("[\r\n:]") then
+      print("Password must not be empty or contain a colon or newline.")
+    elseif adminUserPassword ~= adminUserPassword2 then
+      print("Passwords not matching")
+    end
+  until adminUserPassword ~= "" and not adminUserPassword:find("[\r\n:]") and adminUserPassword == adminUserPassword2
   
   print("saving /etc/windowmanager/passwd")
-  local k = crypt.string2key(adminUserPassword)
-  local password = crypt.crypt(adminUserPassword,k)
+  local password = crypt.hashPassword(adminUserPassword)
   local file, open_error = io.open("/etc/windowmanager/passwd","w")
   if not file then
     error("Could not open password file: " .. tostring(open_error))
@@ -100,8 +124,10 @@ if args[1] == "save-config" then
   end
   file:close()
   
-  computer.removeUser(adminUserName)		-- just in case
-  computer.addUser(adminUserName)
+  local added, add_error = computer.addUser(adminUserName)
+  if not added then
+    error("Could not register the administrator with OpenOS: " .. tostring(add_error))
+  end
   
   save("/etc/windowmanager/symbol.tbl", symbolTable)
   save("/etc/windowmanager/startmenu.tbl", startMenuTable)
@@ -135,13 +161,24 @@ wm.setSystemMenuPos("right")
 wm.addSystemMenu("Exit", wm.exitGui, nil, 0, 1)
 wm.addSystemMenu("Shutdown", wm.shutdown, nil, 0, 1)
 wm.addSystemMenu("Reboot", wm.shutdown, true, 0, 1)
-if wm.getUsername() ~= "" then
-  wm.addSystemMenu("logout", user.logout, nil, 0, 1)
-end
+local userManager
+wm.addSystemMenu("Login / Logout", function()
+  if not userManager then
+    error("User-management driver is not available.")
+  end
+  if wm.getUsername() == "" then
+    userManager.login()
+  else
+    userManager.logout()
+  end
+end, nil, 0, 1)
 
 
 for i = 1,# driverTable do
   driverTable[i].driver = require(driverTable[i].file)
+  if driverTable[i].file == "windowmanager/driver/usermanagement" then
+    userManager = driverTable[i].driver
+  end
   driverTable[i].driver[driverTable[i].startfunc]()
   if driverTable[i].extrafunc ~= nil then
     driverTable[i].driver[driverTable[i].extrafunc]()

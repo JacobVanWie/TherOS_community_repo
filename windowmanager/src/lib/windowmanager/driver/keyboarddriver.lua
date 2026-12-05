@@ -6,15 +6,16 @@ local wm = require("windowmanager/libs/wm")
 local gui = require("windowmanager/libs/guiElements")
 local sh = require("sh")
 local fs = require("filesystem")
+local keyboard = require("keyboard")
 
 local ScreenWidth, ScreenHeight = gpu.getResolution()
 
 local function identifyProgram(path)
   local file = io.open(path, "r")
   if file then
-    l = file:read("*l")
-    io.close(file)
-    if l == "-- GUI --" then
+    local first_line = file:read("*l")
+    file:close()
+    if first_line == "-- GUI --" then
       return true
     end
   end
@@ -76,12 +77,12 @@ end
 function keyboarddriver.start()
   wm.registerDriver("keyboard", "A driver that handles background keyboard events", "S.Kempa", version)
   event.listen("key_down", key_downCallback)
-  event.listen("key_up", key_downCallback)
+  event.listen("key_up", key_upCallback)
 end
 
 function keyboarddriver.stop()
   event.ignore("key_down", key_downCallback)
-  event.ignore("key_up", key_downCallback)
+  event.ignore("key_up", key_upCallback)
 end
 
 return keyboarddriver

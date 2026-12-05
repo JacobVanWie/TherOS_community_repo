@@ -1,8 +1,8 @@
-VERSION:2.0
+VERSION:2.1
 NAME:windowmanager
-DESC:A window manager for OpenOS. Run "windowmanager-install" once after installation to create its configuration.
+DESC:A window manager for OpenOS. Run "windowmanager-setup" once after installation to create its configuration.
 PROGRAM:src/bin/windowmanager.lua
-PROGRAM:windowmanager-install.lua
+PROGRAM:windowmanager-setup.lua
 
 DEPEND:src/lib/windowmanager/doc/docu
 DEPEND:src/lib/windowmanager/driver/keyboarddriver.lua

@@ -22,6 +22,8 @@ local ScreenWidth, screenHeight = gpu.getResolution()
 local args = {...}
 local myID = args[1]
 local myIcon = args[4]
+local timerE
+local energySymbol
 
 local symbols = {
   unicode.char(0x2581),
@@ -42,7 +44,7 @@ local function exitButtonCallback(self, win)
   wm.setRunningState(myID, false)
 end
 
-function timerECallback()
+local function timerECallback()
   local energy, maxEnergy
   local posX, posY = wm.getSymbolPos(myID)
     energy = computer.energy()
@@ -66,7 +68,10 @@ if args[2] == "load" then
   timerE = event.timer(0.5, timerECallback, math.huge)
   
 elseif args[2] == "unload" then
-    event.ignore(timerE)
+    if timerE then
+      event.cancel(timerE)
+      timerE = nil
+    end
   
 elseif args[2] == "execute" and args[3] == 1 then
   wm.setRunningState(myID, true)

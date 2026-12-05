@@ -198,13 +198,6 @@ function printServer.addPrinter(name, addr, typ, position)
   return self
 end
 
-local function addLocalPrinter()
-  for addr,v in component.list("openprinter") do 
-    printServer.addPrinter(v, addr, 0)
-  end
-  PrinterList[1].isStandard = true
-end
-
 function removePrinter(id)
   table.remove(PrinterList, id)
   saveTable(PrinterList, "/etc/windowmanager/printserver.dat")
@@ -266,10 +259,6 @@ end
 function printServer.getPrinterList()
   return PrinterList
 end
-
-
--- FIXME: has to be changed to loading list
---addLocalPrinter()
 
 
 local function showPrinterList()

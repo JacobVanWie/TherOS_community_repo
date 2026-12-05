@@ -22,6 +22,8 @@ local ScreenWidth, screenHeight = gpu.getResolution()
 local args = {...}
 local myID = args[1]
 local myIcon = args[4]
+local timerMem
+local memorySymbol
 
 local symbols = {
   unicode.char(0x2581),
@@ -66,7 +68,10 @@ if args[2] == "load" then
     timerMem = event.timer(0.5, timerMemCallback, math.huge)
   
 elseif args[2] == "unload" then
-    event.ignore(timerMem)
+    if timerMem then
+      event.cancel(timerMem)
+      timerMem = nil
+    end
   
 elseif args[2] == "execute" and args[3] == 1 then
   wm.setRunningState(myID, true)
